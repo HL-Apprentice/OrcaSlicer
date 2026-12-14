@@ -18,6 +18,7 @@
 #include "libslic3r/Point.hpp"
 #include "libslic3r/Color.hpp"
 #include <memory>
+#include <utility>
 #include <vector>
 #include <set>
 #include <string>
@@ -207,7 +208,8 @@ public:
     void data_changed(bool is_serializing) override;
     virtual bool gizmo_event(SLAGizmoEventType action, const Vec2d& mouse_position, bool shift_down, bool alt_down, bool control_down);
     // Switches the painting tool a Painting-context shortcut names; false when this gizmo has no such tool.
-    virtual bool on_tool_shortcut(Shortcut shortcut) { return false; }
+    // PaintWholeTriangles is handled here, so a gizmo that overrides this still toggles it by calling the base.
+    virtual bool on_tool_shortcut(Shortcut shortcut);
 
     // Following function renders the triangles and cursor. Having this separated
     // from usual on_render method allows to render them before transparent
@@ -331,8 +333,15 @@ protected:
     // Orca: paint behavior enchancement
     bool m_vertical_only = false;
     bool m_horizontal_only = false;
+    // Circle brush only. Off keeps the usual split of partly covered triangles.
+    bool m_circle_whole_triangles = false;
     // Draws the switch that sets the two flags above. An option that is not shown is also switched off.
     void render_ortho_switch(float scale, bool show_vertical = true, bool show_horizontal = true);
+    // Checkbox for m_circle_whole_triangles. Shown only while the circle brush is selected.
+    void render_circle_whole_triangles_checkbox();
+    // Straight-line and whole-triangle rows for the gizmo help, when the current tool is a sized brush.
+    // right_button is set where the right button paints something of its own (enforce/block), not where it is unused.
+    void append_brush_shortcuts(std::vector<std::pair<wxString, wxString>> &shortcuts, bool right_button) const;
     void render_fill_mode_switch(float scale, bool show_connected = false); // ORCA
     void render_planar_fill_options(const wxString& label, float sliders_left_width, float drag_left_width, float sliders_width, float slider_icon_width); // ORCA
 
@@ -360,7 +369,8 @@ protected:
     bool is_painting() const { return m_button_down != Button::None; }
 
 private:
-    std::vector<std::vector<ProjectedMousePosition>> get_projected_mouse_positions(const Vec2d &mouse_position, double resolution, const std::vector<Transform3d> &trafo_matrices) const;
+    // segment_from, when set, is the screen start of a straight stroke. Otherwise the previous drag sample is used.
+    std::vector<std::vector<ProjectedMousePosition>> get_projected_mouse_positions(const Vec2d &mouse_position, double resolution, const std::vector<Transform3d> &trafo_matrices, const Vec2d *segment_from = nullptr) const;
 
     std::vector<ProjectedHeightRange> get_projected_height_range(const Vec2d& mouse_position, double resolution, const std::vector<const ModelVolume*>& part_volumes, const std::vector<Transform3d>& trafo_matrices) const;
 
@@ -376,6 +386,11 @@ private:
     bool m_internal_stack_active = false;
     bool m_schedule_update = false;
     Vec2d m_last_mouse_click = Vec2d::Zero();
+    // Screen position of the last brush hit. Alt+click paints a straight stroke from here to the new click.
+    Vec2d m_line_anchor = Vec2d::Zero();
+    bool  m_line_anchor_valid = false;
+    // The button-down that started the current stroke was Alt+click, so the following drag is not freehand.
+    bool  m_straight_stroke = false;
 
     Button m_button_down = Button::None;
     EState m_old_state = Off; // to be able to see that the gizmo has just been closed (see on_set_state)

@@ -127,7 +127,9 @@ void GLGizmoPaintedModifier::render_tooltip_button(float x, float y)
         default: return {};
         }
     };
-    GLGizmoUtils::render_tooltip_button(m_imgui, m_parent, get_shortcuts(), x, y);
+    auto shortcuts = get_shortcuts();
+    append_brush_shortcuts(shortcuts, false);
+    GLGizmoUtils::render_tooltip_button(m_imgui, m_parent, shortcuts, x, y);
 }
 
 void GLGizmoPaintedModifier::on_render_input_window(float x, float y, float bottom_limit)
@@ -259,6 +261,8 @@ void GLGizmoPaintedModifier::on_render_input_window(float x, float y, float bott
         ImGui::BBLDragFloat("##cursor_radius_input", &m_cursor_radius, 0.05f, 0.0f, 0.0f, "%.2f");
 
         render_ortho_switch(scale);
+        if (m_cursor_type == TriangleSelector::CursorType::CIRCLE)
+            render_circle_whole_triangles_checkbox();
     } else if (m_current_tool == ImGui::TriangleButtonIcon) {
         m_cursor_type = TriangleSelector::CursorType::POINTER;
         m_tool_type   = ToolType::BRUSH;

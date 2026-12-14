@@ -308,6 +308,9 @@ TEST_CASE("Lookups are scoped to the context of the key press", "[Shortcuts]")
     CHECK(registry.lookup(ShortcutContext::Plater, c) == Shortcut::GizmoCut);
     CHECK(registry.lookup(ShortcutContext::Preview, c) == Shortcut::ToggleGcodeWindow);
     CHECK(registry.lookup(ShortcutContext::Painting, c) == Shortcut::PaintToolCircle);
+    // W toggles whole-triangle circle painting and is not a tool key, nor a plater shortcut.
+    CHECK(registry.lookup(ShortcutContext::Painting, KeyChord{ 'W' }) == Shortcut::PaintWholeTriangles);
+    CHECK_FALSE(registry.lookup(ShortcutContext::Plater, KeyChord{ 'W' }).has_value());
 }
 
 TEST_CASE("Tab shortcuts: jump-to-tab is unbound by default, Ctrl+Tab cycles", "[Shortcuts]")

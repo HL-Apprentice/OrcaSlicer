@@ -265,7 +265,7 @@ bool GLGizmoMmuSegmentation::on_tool_shortcut(Shortcut shortcut)
     case Shortcut::PaintToolCircle:      m_current_tool = ImGui::CircleButtonIcon; break;
     case Shortcut::PaintToolHeightRange: m_current_tool = ImGui::HeightRangeIcon; break;
     case Shortcut::PaintToolGapFill:     m_current_tool = ImGui::GapFillIcon; break;
-    default: return false;
+    default: return GLGizmoPainterBase::on_tool_shortcut(shortcut);
     }
     return true;
 }
@@ -338,7 +338,9 @@ void GLGizmoMmuSegmentation::render_tooltip_button(float x, float y)
         }
     };
 
-    GLGizmoUtils::render_tooltip_button(m_imgui, m_parent, get_shortcuts(), x, y);
+    auto shortcuts = get_shortcuts();
+    append_brush_shortcuts(shortcuts, false);
+    GLGizmoUtils::render_tooltip_button(m_imgui, m_parent, shortcuts, x, y);
 }
 
 // ORCA
@@ -588,6 +590,8 @@ void GLGizmoMmuSegmentation::on_render_input_window(float x, float y, float bott
         ImGui::BBLDragFloat("##cursor_radius_input", &m_cursor_radius, 0.05f, 0.0f, 0.0f, "%.2f");
 
         render_ortho_switch(scale);
+        if (m_cursor_type == TriangleSelector::CursorType::CIRCLE)
+            render_circle_whole_triangles_checkbox();
     } 
     else if (m_current_tool == ImGui::TriangleButtonIcon) {
         m_cursor_type = TriangleSelector::CursorType::POINTER;

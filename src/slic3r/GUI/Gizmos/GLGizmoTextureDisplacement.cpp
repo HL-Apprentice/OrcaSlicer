@@ -7574,6 +7574,8 @@ void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float 
                                                 std::max(0.f, row_end - ImGui::GetCursorPosX())).c_str());
         }
     }
+    if (m_tool_type == ToolType::BRUSH && m_cursor_type == TriangleSelector::CursorType::CIRCLE)
+        render_circle_whole_triangles_checkbox();
 
     // ---- View: Normal / Fast / Checker / Distortion as one group, Wireframe on its own ----
     // The underlying state stays m_use_shaded_preview + m_uv_check_mode.
@@ -8889,12 +8891,13 @@ void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float 
         const float icon_h = 21.f * scale;
         const float row_h  = std::max(icon_h, button_h);
 
-        const std::vector<std::pair<wxString, wxString>> shortcut = 
+        std::vector<std::pair<wxString, wxString>> shortcut = 
             m_tool_type == ToolType::BUCKET_FILL ? m_shortcuts_bucket_fill
             : m_tool_type == ToolType::SMART_FILL  ? m_shortcuts_bucket_fill 
             : m_tool_type == ToolType::BRUSH       ? m_shortcuts_brush 
             : m_tool_type == ToolType::GAP_FILL    ? m_shortcuts_gap_fill 
             : m_shortcuts_sliders; // the sliders are there whether or not a painting tool is
+        append_brush_shortcuts(shortcut, false);
 
         ImGui::SetCursorPosY(row_y + (row_h - icon_h) * .5f); // center vertically
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(int(m_imgui->scaled(.5f)), style.ItemSpacing.y));

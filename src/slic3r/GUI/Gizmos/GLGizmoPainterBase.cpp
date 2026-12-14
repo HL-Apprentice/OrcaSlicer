@@ -50,6 +50,9 @@
 #include "slic3r/GUI/Selection.hpp"
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/ImGuiWrapper.hpp"
+#include "slic3r/GUI/GUI.hpp"
+#include "slic3r/GUI/Shortcuts.hpp"
+#include "libslic3r/format.hpp"
 
 #include <imgui.h>
 
@@ -262,6 +265,46 @@ void GLGizmoPainterBase::render_ortho_switch(float scale, bool show_vertical, bo
     }
     ImGui::PopStyleColor(4);
     ImGui::PopStyleVar(1);
+}
+
+void GLGizmoPainterBase::render_circle_whole_triangles_checkbox()
+{
+    m_imgui->bbl_checkbox(_L("Paint whole triangles"), m_circle_whole_triangles);
+    if (ImGui::IsItemHovered()) {
+        const std::string key = wxGetApp().shortcuts().display(Shortcut::PaintWholeTriangles);
+        // TRN %1% is the shortcut that toggles the checkbox, for example W.
+        // GLGizmoBase::format(float) hides the free format(), so call it by name.
+        m_imgui->tooltip(Slic3r::format(_u8L("Paint every mesh triangle the circle brush touches, without splitting it. Shortcut: %1%"), key),
+                         ImGui::GetFontSize() * 20.0f);
+    }
+}
+
+void GLGizmoPainterBase::append_brush_shortcuts(std::vector<std::pair<wxString, wxString>> &shortcuts, bool right_button) const
+{
+    if (m_tool_type != ToolType::BRUSH)
+        return;
+    if (m_cursor_type != TriangleSelector::CursorType::CIRCLE && m_cursor_type != TriangleSelector::CursorType::SPHERE)
+        return;
+
+    const wxString alt   = shortkey_alt_prefix();
+    const wxString shift = shortkey_shift_prefix();
+    shortcuts.emplace_back(alt + _L("Left mouse button"), _L_CONTEXT("Straight line from the last click", "Paint stroke"));
+    shortcuts.emplace_back(alt + shift + _L("Left mouse button"), _L_CONTEXT("Erase a straight line from the last click", "Paint stroke"));
+    if (right_button)
+        shortcuts.emplace_back(alt + _L("Right mouse button"), _L_CONTEXT("Straight line from the last click", "Paint stroke"));
+    if (m_cursor_type == TriangleSelector::CursorType::CIRCLE) {
+        const wxString key = wxString::FromUTF8(wxGetApp().shortcuts().display(Shortcut::PaintWholeTriangles));
+        if (!key.empty())
+            shortcuts.emplace_back(key, _L("Paint whole triangles"));
+    }
+}
+
+bool GLGizmoPainterBase::on_tool_shortcut(Shortcut shortcut)
+{
+    if (shortcut != Shortcut::PaintWholeTriangles)
+        return false;
+    m_circle_whole_triangles = !m_circle_whole_triangles;
+    return true;
 }
 
 // ORCA: Connected / Smart / Planar switch of the fill tools. Connected needs bucket fill, so only its gizmo shows it.
@@ -644,19 +687,23 @@ bool GLGizmoPainterBase::is_mesh_point_clipped(const Vec3d& point, const Transfo
 // Interpolate points between the previous and current mouse positions, which are then projected onto the object.
 // Returned projected mouse positions are grouped by mesh_idx. It may contain multiple std::vector<GLGizmoPainterBase::ProjectedMousePosition>
 // with the same mesh_idx, but all items in std::vector<GLGizmoPainterBase::ProjectedMousePosition> always have the same mesh_idx.
-std::vector<std::vector<GLGizmoPainterBase::ProjectedMousePosition>> GLGizmoPainterBase::get_projected_mouse_positions(const Vec2d &mouse_position, const double resolution, const std::vector<Transform3d> &trafo_matrices) const
+std::vector<std::vector<GLGizmoPainterBase::ProjectedMousePosition>> GLGizmoPainterBase::get_projected_mouse_positions(const Vec2d &mouse_position, const double resolution, const std::vector<Transform3d> &trafo_matrices, const Vec2d *segment_from) const
 {
     // List of mouse positions that will be used as seeds for painting.
+    // A straight stroke names its own start. A drag uses the previous sample, and a lone click has none:
+    // m_last_mouse_click is cleared on release, and Zero means "no previous sample".
+    const Vec2d previous      = segment_from != nullptr ? *segment_from : m_last_mouse_click;
+    const bool  have_previous = segment_from != nullptr || m_last_mouse_click != Vec2d::Zero();
     std::vector<Vec2d> mouse_positions{mouse_position};
-    if (m_last_mouse_click != Vec2d::Zero()) {
+    if (have_previous) {
         // In case current mouse position is far from the last one,
         // add several positions from between into the list, so there
         // are no gaps in the painted region.
-        if (size_t patches_in_between = size_t((mouse_position - m_last_mouse_click).norm() / resolution); patches_in_between > 0) {
-            const Vec2d diff = (m_last_mouse_click - mouse_position) / (patches_in_between + 1);
+        if (size_t patches_in_between = size_t((mouse_position - previous).norm() / resolution); patches_in_between > 0) {
+            const Vec2d diff = (previous - mouse_position) / (patches_in_between + 1);
             for (size_t patch_idx = 1; patch_idx <= patches_in_between; ++patch_idx)
                 mouse_positions.emplace_back(mouse_position + patch_idx * diff);
-            mouse_positions.emplace_back(m_last_mouse_click);
+            mouse_positions.emplace_back(previous);
         }
     }
 
@@ -911,6 +958,15 @@ bool GLGizmoPainterBase::gizmo_event(SLAGizmoEventType action, const Vec2d& mous
                 return false;
         }
 
+        // Alt+click paints one straight stroke from the previous click to this one, at any angle.
+        // The drag that follows that click is not a freehand tail. Shift still erases, so Alt+Shift erases a line.
+        const bool sized_brush = m_tool_type == ToolType::BRUSH
+            && (m_cursor_type == TriangleSelector::CursorType::CIRCLE || m_cursor_type == TriangleSelector::CursorType::SPHERE);
+        if (action == SLAGizmoEventType::LeftDown || action == SLAGizmoEventType::RightDown)
+            m_straight_stroke = alt_down && sized_brush;
+        if (action == SLAGizmoEventType::Dragging && m_straight_stroke)
+            return true;
+
         if (! shift_down) {
             if (action == SLAGizmoEventType::Dragging)
                 new_state = m_button_down == Button::Left ? this->get_left_button_state_type() : this->get_right_button_state_type();
@@ -978,6 +1034,8 @@ bool GLGizmoPainterBase::gizmo_event(SLAGizmoEventType action, const Vec2d& mous
 
                 m_triangle_selectors[mesh_idx]->request_update_render_data(true);
                 m_last_mouse_click = _mouse_position;
+                m_line_anchor = _mouse_position;
+                m_line_anchor_valid = true;
             }
 
             return true;
@@ -989,8 +1047,12 @@ bool GLGizmoPainterBase::gizmo_event(SLAGizmoEventType action, const Vec2d& mous
             else if(m_horizontal_only)
                 _mouse_position.y() = m_last_mouse_click.y();
         }
-        
-        std::vector<std::vector<ProjectedMousePosition>> projected_mouse_positions_by_mesh = get_projected_mouse_positions(_mouse_position, 1., trafo_matrices);
+
+        const Vec2d *segment_from = nullptr;
+        if (m_straight_stroke && m_line_anchor_valid)
+            segment_from = &m_line_anchor;
+
+        std::vector<std::vector<ProjectedMousePosition>> projected_mouse_positions_by_mesh = get_projected_mouse_positions(_mouse_position, 1., trafo_matrices, segment_from);
         m_last_mouse_click = Vec2d::Zero(); // only actual hits should be saved
 
         for (const std::vector<ProjectedMousePosition> &projected_mouse_positions : projected_mouse_positions_by_mesh) {
@@ -1045,6 +1107,7 @@ bool GLGizmoPainterBase::gizmo_event(SLAGizmoEventType action, const Vec2d& mous
                 }
             } else if (m_tool_type == ToolType::BRUSH) {
                 assert(m_cursor_type == TriangleSelector::CursorType::CIRCLE || m_cursor_type == TriangleSelector::CursorType::SPHERE);
+                const bool paint_whole_triangles = m_cursor_type == TriangleSelector::CursorType::CIRCLE && m_circle_whole_triangles;
 
                 if (projected_mouse_positions.size() == 1) {
                     const ProjectedMousePosition             &first_position = projected_mouse_positions.front();
@@ -1052,12 +1115,12 @@ bool GLGizmoPainterBase::gizmo_event(SLAGizmoEventType action, const Vec2d& mous
                                                                                                                                    camera_pos, m_cursor_radius,
                                                                                                                                    m_cursor_type, trafo_matrix, clp);
                     m_triangle_selectors[mesh_idx]->select_patch(int(first_position.facet_idx), std::move(cursor), new_state, trafo_matrix_not_translate,
-                                                                 m_triangle_splitting_enabled, m_paint_on_overhangs_only ? get_highlight_angle_limit_deg() : 0.f, get_tilt_up_direction());
+                                                                 m_triangle_splitting_enabled, m_paint_on_overhangs_only ? get_highlight_angle_limit_deg() : 0.f, get_tilt_up_direction(), false, paint_whole_triangles);
                 } else {
                     for (auto first_position_it = projected_mouse_positions.cbegin(); first_position_it != projected_mouse_positions.cend() - 1; ++first_position_it) {
                         auto second_position_it = first_position_it + 1;
                         std::unique_ptr<TriangleSelector::Cursor> cursor = TriangleSelector::DoublePointCursor::cursor_factory(first_position_it->mesh_hit, second_position_it->mesh_hit, camera_pos, m_cursor_radius, m_cursor_type, trafo_matrix, clp);
-                        m_triangle_selectors[mesh_idx]->select_patch(int(first_position_it->facet_idx), std::move(cursor), new_state, trafo_matrix_not_translate, m_triangle_splitting_enabled, m_paint_on_overhangs_only ? get_highlight_angle_limit_deg() : 0.f, get_tilt_up_direction());
+                        m_triangle_selectors[mesh_idx]->select_patch(int(first_position_it->facet_idx), std::move(cursor), new_state, trafo_matrix_not_translate, m_triangle_splitting_enabled, m_paint_on_overhangs_only ? get_highlight_angle_limit_deg() : 0.f, get_tilt_up_direction(), false, paint_whole_triangles);
                     }
                 }
             }
@@ -1065,6 +1128,8 @@ bool GLGizmoPainterBase::gizmo_event(SLAGizmoEventType action, const Vec2d& mous
             m_triangle_selectors[mesh_idx]->request_update_render_data(true);
 
             m_last_mouse_click = _mouse_position;
+            m_line_anchor = _mouse_position;
+            m_line_anchor_valid = true;
         }
 
         return true;
@@ -1146,16 +1211,18 @@ bool GLGizmoPainterBase::gizmo_event(SLAGizmoEventType action, const Vec2d& mous
         return true;
     }
 
-    if ((action == SLAGizmoEventType::LeftUp || action == SLAGizmoEventType::RightUp)
-      && m_button_down != Button::None) {
-        // Take snapshot and update ModelVolume data.
-        wxString action_name = this->handle_snapshot_action_name(shift_down, m_button_down);
-        Plater::TakeSnapshot snapshot(wxGetApp().plater(), std::string(action_name.ToUTF8().data()), UndoRedo::SnapshotType::GizmoAction);
-        update_model_object();
+    if (action == SLAGizmoEventType::LeftUp || action == SLAGizmoEventType::RightUp) {
+        m_straight_stroke = false;
+        if (m_button_down != Button::None) {
+            // Take snapshot and update ModelVolume data.
+            wxString action_name = this->handle_snapshot_action_name(shift_down, m_button_down);
+            Plater::TakeSnapshot snapshot(wxGetApp().plater(), std::string(action_name.ToUTF8().data()), UndoRedo::SnapshotType::GizmoAction);
+            update_model_object();
 
-        m_button_down = Button::None;
-        m_last_mouse_click = Vec2d::Zero();
-        return true;
+            m_button_down = Button::None;
+            m_last_mouse_click = Vec2d::Zero();
+            return true;
+        }
     }
 
     return false;
@@ -1192,7 +1259,7 @@ bool GLGizmoPainterBase::on_mouse(const wxMouseEvent &mouse_event)
             return true;
     } else if (mouse_event.RightDown()){
         if (!control_down && selected_object_idx != -1 &&
-            gizmo_event(SLAGizmoEventType::RightDown, mouse_pos, false, false, false)) 
+            gizmo_event(SLAGizmoEventType::RightDown, mouse_pos, false, mouse_event.AltDown(), false)) 
             // event was taken care of
             return true;
     } else if (mouse_event.Dragging()) {
@@ -1346,8 +1413,10 @@ void GLGizmoPainterBase::on_set_state()
         m_triangle_selectors.clear();
         // A stroke still open goes with the selectors. Its state must not carry into the next session, where the
         // first move would end it as if released and the first press would paint a line from its last position.
-        m_button_down      = Button::None;
-        m_last_mouse_click = Vec2d::Zero();
+        m_button_down       = Button::None;
+        m_last_mouse_click  = Vec2d::Zero();
+        m_line_anchor_valid = false;
+        m_straight_stroke   = false;
 
         //Camera& camera = wxGetApp().plater()->get_camera();
         //camera.look_at(camera.get_position(), m_previous_target, Vec3d::UnitZ());

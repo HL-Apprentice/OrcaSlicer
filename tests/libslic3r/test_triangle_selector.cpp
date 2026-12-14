@@ -775,3 +775,180 @@ TEST_CASE("A brush splits a scaled-down mesh as finely as the same mesh at full 
     REQUIRE(full_size > 0);
     CHECK(scaled_down < 2 * full_size);
 }
+
+static bool point_in_triangle(const Vec3f &p, const Vec3f &a, const Vec3f &b, const Vec3f &c)
+{
+    const Vec3f v0 = b - a, v1 = c - a, v2 = p - a;
+    const float d00 = v0.dot(v0), d01 = v0.dot(v1), d11 = v1.dot(v1);
+    const float denom = d00 * d11 - d01 * d01;
+    if (std::abs(denom) < 1e-12f)
+        return false;
+    const float v = (d11 * v2.dot(v0) - d01 * v2.dot(v1)) / denom;
+    const float w = (d00 * v2.dot(v1) - d01 * v2.dot(v0)) / denom;
+    const float u = 1.f - v - w;
+    return u >= -1e-4f && v >= -1e-4f && w >= -1e-4f;
+}
+
+static int facet_containing(const indexed_triangle_set &its, const Vec3f &p)
+{
+    for (int i = 0; i < int(its.indices.size()); ++i) {
+        const auto &f = its.indices[i];
+        if (point_in_triangle(p, its.vertices[f[0]], its.vertices[f[1]], its.vertices[f[2]]))
+            return i;
+    }
+    return -1;
+}
+
+static bool painted_covers(const indexed_triangle_set &painted, const Vec3f &p)
+{
+    for (const stl_triangle_vertex_indices &idx : painted.indices)
+        if (point_in_triangle(p, painted.vertices[idx[0]], painted.vertices[idx[1]], painted.vertices[idx[2]]))
+            return true;
+    return false;
+}
+
+static double facet_set_area(const indexed_triangle_set &its)
+{
+    double area = 0.;
+    for (const stl_triangle_vertex_indices &idx : its.indices) {
+        const Vec3f &a = its.vertices[idx[0]], &b = its.vertices[idx[1]], &c = its.vertices[idx[2]];
+        area += 0.5 * double((b - a).cross(c - a).norm());
+    }
+    return area;
+}
+
+static double one_facet_area(const indexed_triangle_set &its, int facet)
+{
+    const auto  &f = its.indices[facet];
+    const Vec3f &a = its.vertices[f[0]], &b = its.vertices[f[1]], &c = its.vertices[f[2]];
+    return 0.5 * double((b - a).cross(c - a).norm());
+}
+
+static bool has_vertex_outside(const indexed_triangle_set &painted, const indexed_triangle_set &original)
+{
+    for (const Vec3f &v : painted.vertices) {
+        bool known = false;
+        for (const Vec3f &o : original.vertices)
+            if ((v - o).squaredNorm() < 1e-8f)
+                known = true;
+        if (!known)
+            return true;
+    }
+    return false;
+}
+
+// Two triangles sharing the diagonal of a 4 mm square, facing the camera.
+static TriangleMesh diagonal_square()
+{
+    PlanarFillMeshBuilder sheet;
+    sheet.add_face(Vec3f(0.f, 0.f, 0.f), Vec3f(4.f, 0.f, 0.f), Vec3f(4.f, 4.f, 0.f), Vec3f(0.f, 4.f, 0.f));
+    return TriangleMesh(std::move(sheet.its));
+}
+
+static void paint_circle(TriangleSelector &selector, const TriangleMesh &mesh, const Vec3f &hit, float radius, bool whole)
+{
+    const int facet = facet_containing(mesh.its, hit);
+    REQUIRE(facet >= 0);
+    const Vec3f camera = hit + Vec3f(0.f, 0.f, 5.f);
+    selector.select_patch(facet,
+                          std::make_unique<TriangleSelector::Circle>(hit, camera, radius, Transform3d::Identity(), TriangleSelector::ClippingPlane()),
+                          EnforcerBlockerType::ENFORCER, Transform3d::Identity(), true, 0.f, Vec3f::UnitZ(), false, whole);
+}
+
+TEST_CASE("The circle brush leaves a partial triangle split when whole-triangle painting is off", "[TriangleSelector]")
+{
+    const TriangleMesh mesh = diagonal_square();
+    const Vec3f        hit(0.5f, 2.f, 0.f); // inside one triangle, clear of the shared diagonal and of the other triangle
+    TriangleSelector   selector(mesh);
+    paint_circle(selector, mesh, hit, 0.3f, false);
+
+    const indexed_triangle_set painted = selector.get_facets(EnforcerBlockerType::ENFORCER);
+    const int                  touched = facet_containing(mesh.its, hit);
+    REQUIRE(touched >= 0);
+    const double full = one_facet_area(mesh.its, touched);
+
+    REQUIRE(selector.num_facets(EnforcerBlockerType::ENFORCER) > 1);
+    REQUIRE(has_vertex_outside(painted, mesh.its));
+    REQUIRE(facet_set_area(painted) < full * 0.5);
+    REQUIRE_FALSE(painted_covers(painted, Vec3f(3.5f, 0.5f, 0.f)));
+}
+
+TEST_CASE("The circle brush paints each touched mesh triangle entirely when asked", "[TriangleSelector]")
+{
+    const TriangleMesh mesh = diagonal_square();
+    const Vec3f        hit(0.5f, 2.f, 0.f);
+    const int    touched = facet_containing(mesh.its, hit);
+    REQUIRE(touched >= 0);
+    const double full = one_facet_area(mesh.its, touched);
+
+    TriangleSelector selector(mesh);
+    // A previous partial stroke has already split the triangle.
+    paint_circle(selector, mesh, hit, 0.3f, false);
+    REQUIRE(selector.num_facets(EnforcerBlockerType::ENFORCER) > 1);
+
+    paint_circle(selector, mesh, hit, 0.3f, true);
+    const indexed_triangle_set painted = selector.get_facets(EnforcerBlockerType::ENFORCER);
+
+    REQUIRE(selector.num_facets(EnforcerBlockerType::ENFORCER) == 1);
+    REQUIRE_FALSE(has_vertex_outside(painted, mesh.its));
+    REQUIRE_THAT(facet_set_area(painted), Catch::Matchers::WithinAbs(full, 1e-3));
+    REQUIRE(painted_covers(painted, hit));
+    // The neighbour across the diagonal is not touched by this brush, so it stays bare.
+    REQUIRE_FALSE(painted_covers(painted, Vec3f(3.5f, 0.5f, 0.f)));
+}
+
+// A 4x4 grid of quads in the XY plane. The straight-line gesture paints this kind of stroke:
+// a circle (or sphere) capsule between the two clicks, sampled along the screen-space segment.
+static indexed_triangle_set stroke_grid()
+{
+    indexed_triangle_set its;
+    const int            n = 4;
+    for (int y = 0; y <= n; ++y)
+        for (int x = 0; x <= n; ++x)
+            its.vertices.emplace_back(float(x), float(y), 0.f);
+    for (int y = 0; y < n; ++y)
+        for (int x = 0; x < n; ++x) {
+            const int i = y * (n + 1) + x;
+            its.indices.emplace_back(i, i + 1, i + n + 1);
+            its.indices.emplace_back(i + 1, i + n + 2, i + n + 1);
+        }
+    return its;
+}
+
+static indexed_triangle_set paint_diagonal(const TriangleMesh &mesh, bool whole)
+{
+    const Vec3f      from(0.2f, 0.2f, 0.f);
+    const Vec3f      to(3.8f, 3.8f, 0.f);
+    const int        facet = facet_containing(mesh.its, from);
+    REQUIRE(facet >= 0);
+    TriangleSelector selector(mesh);
+    selector.select_patch(facet,
+                          std::make_unique<TriangleSelector::Capsule2D>(from, to, from + Vec3f(0.f, 0.f, 10.f), 0.2f, Transform3d::Identity(),
+                                                                        TriangleSelector::ClippingPlane()),
+                          EnforcerBlockerType::ENFORCER, Transform3d::Identity(), true, 0.f, Vec3f::UnitZ(), false, whole);
+    return selector.get_facets(EnforcerBlockerType::ENFORCER);
+}
+
+TEST_CASE("A straight circle stroke paints along the line between two points at any angle", "[TriangleSelector]")
+{
+    const TriangleMesh         mesh    = TriangleMesh(stroke_grid());
+    const indexed_triangle_set painted = paint_diagonal(mesh, false);
+    const Vec3f                on_line(2.2f, 2.2f, 0.f);
+    const Vec3f                off_line(0.2f, 3.8f, 0.f);
+
+    REQUIRE(painted_covers(painted, on_line));
+    REQUIRE_FALSE(painted_covers(painted, off_line));
+    REQUIRE(has_vertex_outside(painted, mesh.its));
+}
+
+TEST_CASE("A straight circle stroke paints whole triangles only when that option is on", "[TriangleSelector]")
+{
+    const TriangleMesh         mesh  = TriangleMesh(stroke_grid());
+    const indexed_triangle_set whole = paint_diagonal(mesh, true);
+    const indexed_triangle_set split = paint_diagonal(mesh, false);
+
+    REQUIRE(painted_covers(whole, Vec3f(2.2f, 2.2f, 0.f)));
+    REQUIRE_FALSE(painted_covers(whole, Vec3f(0.2f, 3.8f, 0.f)));
+    REQUIRE_FALSE(has_vertex_outside(whole, mesh.its));
+    REQUIRE(split.indices.size() > whole.indices.size());
+}

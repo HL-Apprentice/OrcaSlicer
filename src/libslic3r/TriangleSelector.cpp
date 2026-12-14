@@ -300,7 +300,7 @@ int TriangleSelector::select_unsplit_triangle(const Vec3f &hit, int facet_idx) c
     return this->select_unsplit_triangle(hit, facet_idx, neighbors);
 }
 
-void TriangleSelector::select_patch(int facet_start, std::unique_ptr<Cursor> &&cursor, EnforcerBlockerType new_state, const Transform3d& trafo_no_translate, bool triangle_splitting, float highlight_by_angle_deg, const Vec3f &up_direction, const bool select_partially)
+void TriangleSelector::select_patch(int facet_start, std::unique_ptr<Cursor> &&cursor, EnforcerBlockerType new_state, const Transform3d& trafo_no_translate, bool triangle_splitting, float highlight_by_angle_deg, const Vec3f &up_direction, const bool select_partially, const bool paint_whole_triangle)
 {
     assert(facet_start < m_orig_size_indices);
 
@@ -365,7 +365,7 @@ void TriangleSelector::select_patch(int facet_start, std::unique_ptr<Cursor> &&c
             Matrix3f     normal_matrix = static_cast<Matrix3f>(trafo_no_translate.matrix().block(0, 0, 3, 3).inverse().transpose().cast<float>());
             float        world_normal_dot = (normal_matrix * facet_normal).normalized().dot(up_direction);
             if (!visited[facet] && (highlight_by_angle_deg == 0.f || world_normal_dot < highlight_angle_limit)) {
-                if (select_triangle(facet, new_state, triangle_splitting, select_partially)) {
+                if (select_triangle(facet, new_state, triangle_splitting, select_partially, paint_whole_triangle)) {
                     // add neighboring facets to list to be processed later
                     for (int neighbor_idx : m_neighbors[facet])
                         if (neighbor_idx >= 0 && m_cursor->is_facet_visible(neighbor_idx, m_face_normals))
@@ -760,7 +760,7 @@ void TriangleSelector::coplanar_paint_triangles(int facet_start, const Transform
     m_old_cursor_radius_sqr = 0.f; // select_patch() sets its own edge limit again
     m_cursor = std::move(cursor);
     for (int facet : facets)
-        select_triangle(facet, new_state, true, false);
+        select_triangle(facet, new_state, true, false, false);
 
     coplanar_seed_fill(range, std::move(facets), enclosed_begin);
 }
@@ -839,7 +839,7 @@ void TriangleSelector::bucket_fill_select_triangles(const Vec3f& hit, int facet_
 // This is done by an actual recursive call. Returns false if the triangle is
 // outside the cursor.
 // Called by select_patch() and by itself.
-bool TriangleSelector::select_triangle(int facet_idx, EnforcerBlockerType type, bool triangle_splitting, bool select_partially)
+bool TriangleSelector::select_triangle(int facet_idx, EnforcerBlockerType type, bool triangle_splitting, bool select_partially, bool paint_whole_triangle)
 {
     assert(facet_idx < int(m_triangles.size()));
 
@@ -849,7 +849,7 @@ bool TriangleSelector::select_triangle(int facet_idx, EnforcerBlockerType type, 
     Vec3i32 neighbors = m_neighbors[facet_idx];
     assert(this->verify_triangle_neighbors(m_triangles[facet_idx], neighbors));
 
-    if (! select_triangle_recursive(facet_idx, neighbors, type, triangle_splitting, select_partially))
+    if (! select_triangle_recursive(facet_idx, neighbors, type, triangle_splitting, select_partially, paint_whole_triangle))
         return false;
 
     // In case that all children are leafs and have the same state now,
@@ -1189,7 +1189,7 @@ Vec3i32 TriangleSelector::child_neighbors_propagated(const Triangle &tr, const V
     return out;
 }
 
-bool TriangleSelector::select_triangle_recursive(int facet_idx, const Vec3i32 &neighbors, EnforcerBlockerType type, bool triangle_splitting, bool select_partially)
+bool TriangleSelector::select_triangle_recursive(int facet_idx, const Vec3i32 &neighbors, EnforcerBlockerType type, bool triangle_splitting, bool select_partially, bool paint_whole_triangle)
 {
     assert(facet_idx < int(m_triangles.size()));
 
@@ -1205,6 +1205,14 @@ bool TriangleSelector::select_triangle_recursive(int facet_idx, const Vec3i32 &n
      && ! m_cursor->is_pointer_in_triangle(*tr, m_vertices)
      && ! m_cursor->is_edge_inside_cursor(*tr, m_vertices))
         return false;
+
+    if (paint_whole_triangle) {
+        // The cursor touches this triangle of the original mesh. Paint all of it and drop any
+        // split, so a partial overlap covers the triangle out to its edges.
+        undivide_triangle(facet_idx);
+        m_triangles[facet_idx].set_state(type);
+        return true;
+    }
 
     if (num_of_inside_vertices == 3) {
         // dump any subdivision and select whole triangle
@@ -1235,7 +1243,7 @@ bool TriangleSelector::select_triangle_recursive(int facet_idx, const Vec3i32 &n
                 assert(tr->children[i] < int(m_triangles.size()));
                 // Recursion, deep first search over the children of this triangle.
                 // All children of this triangle were created by splitting a single source triangle of the original mesh.
-                select_triangle_recursive(tr->children[i], this->child_neighbors(*tr, neighbors, i), type, triangle_splitting, select_partially);
+                select_triangle_recursive(tr->children[i], this->child_neighbors(*tr, neighbors, i), type, triangle_splitting, select_partially, paint_whole_triangle);
                 tr = &m_triangles[facet_idx]; // might have been invalidated
             }
         }
