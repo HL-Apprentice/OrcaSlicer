@@ -104,7 +104,7 @@ bool GLGizmoSeam::on_tool_shortcut(Shortcut shortcut)
     switch (shortcut) {
     case Shortcut::PaintToolSphere: m_current_tool = ImGui::SphereButtonIcon; break;
     case Shortcut::PaintToolCircle: m_current_tool = ImGui::CircleButtonIcon; break;
-    default: return false;
+    default: return GLGizmoPainterBase::on_tool_shortcut(shortcut);
     }
     return true;
 }
@@ -237,10 +237,14 @@ void GLGizmoSeam::on_render_input_window(float x, float y, float bottom_limit)
     ImGui::BBLDragFloat("##cursor_radius_input", &m_cursor_radius, 0.05f, 0.0f, 0.0f, "%.2f");
 
     render_ortho_switch(scale, /* show_vertical */ true, /* show_horizontal */ false);
+    if (m_cursor_type == TriangleSelector::CursorType::CIRCLE)
+        render_circle_whole_triangles_checkbox();
 
     ImGui::Separator();
 
-    GLGizmoUtils::render_tooltip_button(m_imgui, m_parent, m_shortcuts, x, y);
+    auto shortcuts = m_shortcuts;
+    append_brush_shortcuts(shortcuts, true);
+    GLGizmoUtils::render_tooltip_button(m_imgui, m_parent, shortcuts, x, y);
 
     ImGui::SameLine();
     m_imgui->disabled_begin(m_c->selection_info()->model_object()->is_seam_painted() == false);

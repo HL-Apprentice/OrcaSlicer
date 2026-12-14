@@ -378,7 +378,8 @@ public:
                       bool                      triangle_splitting,            // If triangles will be split base on the cursor or not
                       float                     highlight_by_angle_deg = 0.f,  // The maximal angle of overhang. If it is set to a non-zero value, it is possible to paint only the triangles of overhang defined by this angle in degrees.
                       const Vec3f              &up_direction = Vec3f::UnitZ(), // Up direction for overhang detection (accounts for build plate tilt)
-                      bool                      select_partially = false);     // Select a triangle if it's partially in the cursor but too small to be subdivided
+                      bool                      select_partially = false,      // Select a triangle if it's partially in the cursor but too small to be subdivided
+                      bool                      paint_whole_triangle = false); // Paint each touched mesh triangle entirely, without splitting it
 
     void seed_fill_select_triangles(const Vec3f        &hit,                          // point where to start
                                     int                 facet_start,                  // facet of the original mesh (unsplit) that the hit point belongs to
@@ -611,8 +612,8 @@ private:
                                      float highlight_by_angle_deg, const Vec3f &up_direction, size_t &enclosed_begin) const;
     // ORCA Selects these faces by seed fill and remembers what coplanar_select_triangles() needs to keep that selection
     void coplanar_seed_fill(const PlaneRange &range, std::vector<int> facets, size_t enclosed_begin);
-    bool select_triangle(int facet_idx, EnforcerBlockerType type, bool triangle_splitting, bool select_partially);
-    bool select_triangle_recursive(int facet_idx, const Vec3i32 &neighbors, EnforcerBlockerType type, bool triangle_splitting, bool select_partially);
+    bool select_triangle(int facet_idx, EnforcerBlockerType type, bool triangle_splitting, bool select_partially, bool paint_whole_triangle);
+    bool select_triangle_recursive(int facet_idx, const Vec3i32 &neighbors, EnforcerBlockerType type, bool triangle_splitting, bool select_partially, bool paint_whole_triangle);
     void undivide_triangle(int facet_idx);
     void split_triangle(int facet_idx, const Vec3i32 &neighbors);
     void remove_useless_children(int facet_idx); // No hidden meaning. Triangles are meant.
