@@ -13,7 +13,7 @@
   <key>CFBundleShortVersionString</key>
   <string>@SLIC3R_APP_NAME@ @SLIC3R_BUILD_ID@</string>
   <key>CFBundleIdentifier</key>
-  <string>com.snapmaker.snapmaker-orca</string>
+  <string>com.snapmaker.snapmaker-orca-test</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundlePackageType</key>
@@ -31,9 +31,9 @@
       <string>Snapmaker Orca Open URL</string>
       <key>CFBundleURLSchemes</key>
       <array>
-        <string>Snapmaker_Orcaopen</string>
-        <string>Snapmaker_Orca</string>
-        <string>snapmaker-orca</string>
+        <string>Snapmaker_Orca_Testopen</string>
+        <string>Snapmaker_Orca_Test</string>
+        <string>snapmaker-orca-test</string>
       </array>
     </dict>
   </array>

@@ -161,6 +161,10 @@ void AppConfig::set_defaults()
         if (get("single_instance").empty())
             set_bool("single_instance", false);
 
+        // Test copy: each window starts its own Snapmaker Control helper.
+        if (get("gateway_cli_per_window").empty())
+            set_bool("gateway_cli_per_window", true);
+
 #ifdef SUPPORT_REMEMBER_OUTPUT_PATH
         if (get("remember_output_path").empty())
             set_bool("remember_output_path", true);

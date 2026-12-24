@@ -2177,7 +2177,8 @@ void GUI_App::init_webview_runtime()
 void GUI_App::init_app_config()
 {
 	// Profiles for the alpha are stored into the PrusaSlicer-alpha directory to not mix with the current release.
-    SetAppName(SLIC3R_APP_KEY);
+    // Distinct from the installed Snapmaker Orca so this test copy keeps its own settings folder.
+    SetAppName("Snapmaker_Orca_Test");
 //	SetAppName(SLIC3R_APP_KEY "-alpha");
 //  SetAppName(SLIC3R_APP_KEY "-beta");
 //	SetAppDisplayName(SLIC3R_APP_NAME);
@@ -4992,6 +4993,12 @@ struct VersionCheckCbScope {
 
 void GUI_App::check_new_version_sf(bool show_tips, bool by_user)
 {
+    // Test copy must not offer the official Snapmaker Orca update.
+    (void)show_tips;
+    (void)by_user;
+    return;
+
+#if 0
     std::string update_url = app_config->get_version_upgrade_url();
 
     AppConfig* app_config = wxGetApp().app_config;
@@ -5133,6 +5140,7 @@ void GUI_App::check_new_version_sf(bool show_tips, bool by_user)
           }
         })
         .perform();
+#endif
 }
 
 // Queues the static version.json fallback for execution on the main thread.
@@ -5147,6 +5155,12 @@ void GUI_App::defer_check_new_version_sf(bool show_tips, bool by_user)
 
 void GUI_App::request_version_from_config(bool show_tips, bool by_user)
 {
+    // Test copy must not offer the official Snapmaker Orca update.
+    (void)show_tips;
+    (void)by_user;
+    return;
+
+#if 0
     std::string url = app_config->get_config_api_url();
 
     json req;
@@ -5365,6 +5379,7 @@ void GUI_App::request_version_from_config(bool show_tips, bool by_user)
             GUI::wxGetApp().QueueEvent(evt);
         })
         .perform();
+#endif
 }
 void GUI_App::process_network_msg(std::string dev_id, std::string msg)
 {
@@ -5832,7 +5847,7 @@ bool GUI_App::start_gateway_service(bool restart)
         const boost::filesystem::path connection_cli_path =
             boost::filesystem::path{Slic3r::resources_dir()} / Gateway::ConnectionProcessManager::cli_executable_name();
         Gateway::ConnectionProcessManager::Config process_config{connection_cli_path};
-        // Opt-in: one Snapmaker Control per window, so each window keeps its own current printer.
+        // Test copy defaults gateway_cli_per_window on: one Snapmaker Control per window.
         if (app_config->get_bool("gateway_cli_per_window"))
             process_config.lock_file = boost::filesystem::path{Slic3r::data_dir()} / "snapmaker_control" / "data" /
                                        ("snapmaker_control." + std::to_string(get_current_pid()) + ".lock");

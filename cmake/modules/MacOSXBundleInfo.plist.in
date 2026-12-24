@@ -13,7 +13,7 @@
 	<key>CFBundleIconName</key>
 	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
-	<string>com.snapmaker.snapmaker-orca</string>
+	<string>com.snapmaker.snapmaker-orca-test</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleLongVersionString</key>
@@ -37,8 +37,8 @@
         <string>Snapmaker Orca Downloads</string>
         <key>CFBundleURLSchemes</key>
         <array>
-          <string>snapmaker-orca</string>
-		  <string>Snapmaker_Orca</string>
+          <string>snapmaker-orca-test</string>
+		  <string>Snapmaker_Orca_Test</string>
         </array>
       </dict>
     </array>

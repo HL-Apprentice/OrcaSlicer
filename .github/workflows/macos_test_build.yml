@@ -1,0 +1,89 @@
+name: macOS arm64 test build
+
+on:
+  push:
+    branches:
+      - cursor/snapmaker-orca-per-window-test-a78c
+  workflow_dispatch:
+
+concurrency:
+  group: macos-test-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Snapmaker Orca Test arm64
+    runs-on: macos-15
+    timeout-minutes: 360
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          lfs: true
+          submodules: recursive
+
+      - name: Free disk space
+        run: |
+          df -h
+          XCODE_DEV="$(xcode-select -p)"
+          XCODE_APP="$(cd "${XCODE_DEV}/../.." && pwd -P)"
+          for app in /Applications/Xcode_*.app; do
+            [ -e "$app" ] || continue
+            APP_REAL="$(cd "$app" && pwd -P)"
+            if [ "$APP_REAL" != "$XCODE_APP" ]; then
+              sudo rm -rf "$app"
+            fi
+          done
+          sudo rm -rf ~/Library/Developer/CoreSimulator/Caches/* || true
+          df -h
+
+      - name: Install tools
+        run: |
+          sudo xcode-select -s /Applications/Xcode.app
+          xcodebuild -version
+          sw_vers
+          brew install libtool ninja cmake
+
+      - name: Build dependencies
+        run: ./build_release_macos.sh -d -a arm64 -x -t 12.0
+
+      - name: Build slicer
+        run: ./build_release_macos.sh -s -a arm64 -x -t 12.0
+
+      - name: Build and run gateway tests
+        run: |
+          cmake -S . -B build/arm64-tests \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$PWD/deps/build/arm64/OrcaSlicer_dep/usr/local" \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 \
+            -DBUILD_TESTS=ON \
+            -DSLIC3R_GUI=ON
+          cmake --build build/arm64-tests --config Release --target gateway_tests -j "$(sysctl -n hw.ncpu)"
+          TEST_BIN="$(find build/arm64-tests -type f -name gateway_tests | head -1)"
+          test -n "$TEST_BIN"
+          "$TEST_BIN" "[gateway]" --reporter compact
+
+      - name: Package zip and dmg
+        run: |
+          set -euo pipefail
+          APP="build/arm64/Snapmaker_Orca/Snapmaker Orca Test.app"
+          test -d "$APP"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleName' "$APP/Contents/Info.plist"
+          codesign --force --deep --sign - "$APP"
+          ditto -c -k --keepParent "$APP" Snapmaker_Orca_Test_Mac_arm64_V2.4.3.zip
+          mkdir -p dmg
+          cp -R "$APP" dmg/
+          ln -sfn /Applications dmg/Applications
+          hdiutil create -volname "Snapmaker Orca Test" -srcfolder dmg -ov -format UDZO Snapmaker_Orca_Test_Mac_arm64_V2.4.3.dmg
+          ls -lh Snapmaker_Orca_Test_Mac_arm64_V2.4.3.zip Snapmaker_Orca_Test_Mac_arm64_V2.4.3.dmg
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Snapmaker_Orca_Test_Mac_arm64_V2.4.3
+          path: |
+            Snapmaker_Orca_Test_Mac_arm64_V2.4.3.dmg
+            Snapmaker_Orca_Test_Mac_arm64_V2.4.3.zip
+          if-no-files-found: error
