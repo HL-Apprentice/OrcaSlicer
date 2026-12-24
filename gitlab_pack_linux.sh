@@ -589,6 +589,9 @@ stage_snapmaker_control() {
         --lock "${REPO_DIR}/.github/connect-bundle.lock.json" \
         --platform "${platform}" \
         --resources-dir "${REPO_DIR}/resources"
+    python3 "${REPO_DIR}/scripts/packaging/patch_flutter_web_dark.py" \
+        --web-dir "${REPO_DIR}/resources/web/flutter_web" \
+        --theme "${REPO_DIR}/resources/web/gateway_dark_mode.js"
     if [[ ! -f "${REPO_DIR}/resources/${cli}" ]]; then
         echo -e "${RED}snapmaker_control was not staged: resources/${cli}${NC}"
         exit 1

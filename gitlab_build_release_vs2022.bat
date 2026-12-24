@@ -385,6 +385,7 @@ pushd "%slicer_build_dir%"
 
 echo Staging snapmaker_connect...
 python "%ORCA_ROOT%\scripts\packaging\stage_connect_bundle.py" --lock "%ORCA_ROOT%\.github\connect-bundle.lock.json" --platform windows-x64 --resources-dir "%ORCA_ROOT%\resources"
+python "%ORCA_ROOT%\scripts\packaging\patch_flutter_web_dark.py" --web-dir "%ORCA_ROOT%\resources\web\flutter_web" --theme "%ORCA_ROOT%\resources\web\gateway_dark_mode.js"
 if errorlevel 1 (
     echo   [ERROR] Failed to stage snapmaker_connect bundle
     popd & popd
