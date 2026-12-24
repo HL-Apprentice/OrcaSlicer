@@ -863,6 +863,14 @@ void ConnectionProcessManager::reset_stop()
 void ConnectionProcessManager::terminate()
 {
     // LaunchServices does not identify which process an open request started.
+    // A private per-window helper is identified by its own lock file instead.
+#if defined(__APPLE__)
+    if (!config_.lock_file.empty()) {
+        if (const auto card = read_lock_card(config_.lock_file); card && card->mode == "orca" && card->pid != 0)
+            terminate_process(card->pid, config_.executable, card->port, config_.app_bundle);
+        return;
+    }
+#endif
 #if !defined(__APPLE__)
     tracker_->terminate_all();
 #endif
@@ -922,13 +930,14 @@ PortOwnerTakeoverResult ConnectionProcessManager::terminate_port_owner(std::uint
 #if defined(__APPLE__)
     if (config_.app_bundle.empty())
         return PortOwnerTakeoverResult::NotTakenOver;
-    const auto pid = verified_owner_pid(port);
-    if (pid && *pid != tracker_->discovered_owner_pid.load(std::memory_order_relaxed)) {
+    const auto pid = config_.lock_file.empty() ? verified_owner_pid(port)
+                                               : owner_pid_from_lock(config_.lock_file, port);
+    if (config_.lock_file.empty() && pid && *pid != tracker_->discovered_owner_pid.load(std::memory_order_relaxed)) {
         BOOST_LOG_TRIVIAL(warning) << "connection CLI owner changed since discovery: port=" << port;
         return PortOwnerTakeoverResult::NotTakenOver;
     }
 #else
-    const auto pid = owner_pid_from_lock(shared_cli_lock_path(), port);
+    const auto pid = owner_pid_from_lock(config_.lock_file.empty() ? shared_cli_lock_path() : config_.lock_file, port);
 #endif
     if (!pid.has_value()) {
         BOOST_LOG_TRIVIAL(warning) << "[FLUTTER_FLOW] [gateway]connection gateway stale owner lock does not identify port " << port;
@@ -995,7 +1004,13 @@ bool ConnectionProcessManager::terminate_starting_owner(std::uint64_t expected_p
 #endif
 }
 
-std::vector<std::string> ConnectionProcessManager::build_arguments(const std::string& locale) { return {"--locale=" + locale, "--orca"}; }
+std::vector<std::string> ConnectionProcessManager::build_arguments(const std::string& locale, const boost::filesystem::path& lock_file)
+{
+    std::vector<std::string> arguments{"--locale=" + locale, "--orca"};
+    if (!lock_file.empty())
+        arguments.push_back("--lock-file=" + lock_file.string());
+    return arguments;
+}
 
 std::string ConnectionProcessManager::gateway_locale(const std::string& orca_language, const std::string& region)
 {
@@ -1097,7 +1112,7 @@ ProcessDiscoveryError ConnectionProcessManager::parse_port_frame(const std::stri
 ConnectionProcessManager::DiscoveryResult ConnectionProcessManager::discover_port(const std::string& locale)
 {
     DiscoveryResult result;
-    result.arguments = build_arguments(locale);
+    result.arguments = build_arguments(locale, config_.lock_file);
 
     if (config_.executable.empty()) {
         result.error   = ProcessDiscoveryError::InvalidExecutable;

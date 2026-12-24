@@ -55,6 +55,9 @@ public:
         boost::filesystem::path   app_bundle;
         std::chrono::milliseconds timeout{std::chrono::milliseconds{5000}};
         std::size_t               max_stdout_bytes{64 * 1024};
+        // Empty = the per-computer shared CLI (default). Set = this process owns its own CLI,
+        // so several Orca windows can each talk to a different printer.
+        boost::filesystem::path   lock_file;
     };
 
     struct ProcessRunResult
@@ -114,7 +117,7 @@ public:
     const Config&                  config() const { return config_; }
 
     static ProcessDiscoveryError    parse_port_frame(const std::string& output, std::uint16_t& port);
-    static std::vector<std::string> build_arguments(const std::string& locale);
+    static std::vector<std::string> build_arguments(const std::string& locale, const boost::filesystem::path& lock_file = {});
     static std::string              gateway_locale(const std::string& orca_language, const std::string& region);
     // Reads the shared CLI lock card. Returns nullopt when the file is missing, malformed,
     // truncated, or contains invalid identifiers.

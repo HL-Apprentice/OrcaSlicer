@@ -261,6 +261,9 @@ if [[ -n "${BUILD_ORCA}" ]] ; then
         --lock .github/connect-bundle.lock.json \
         --platform "${CONNECT_BUNDLE_PLATFORM}" \
         --resources-dir "${SCRIPT_PATH}/resources"
+    python3 ./scripts/packaging/patch_flutter_web_dark.py \
+        --web-dir "${SCRIPT_PATH}/resources/web/flutter_web" \
+        --theme "${SCRIPT_PATH}/resources/web/gateway_dark_mode.js"
 
     echo "Configuring Snapmaker_Orca..."
     if [[ -n "${CLEAN_BUILD}" ]] ; then

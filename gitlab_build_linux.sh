@@ -627,6 +627,9 @@ if [[ -n "${BUILD_ORCA}" ]] ; then
         --lock "${ORCA_ROOT}/.github/connect-bundle.lock.json" \
         --platform "${CONNECT_BUNDLE_PLATFORM}" \
         --resources-dir "${ORCA_ROOT}/resources"
+    python3 "${ORCA_ROOT}/scripts/packaging/patch_flutter_web_dark.py" \
+        --web-dir "${ORCA_ROOT}/resources/web/flutter_web" \
+        --theme "${ORCA_ROOT}/resources/web/gateway_dark_mode.js"
 
     set -x
     cmake "${ORCA_ROOT}" -B "${GITLAB_BUILD_DIR}" \
