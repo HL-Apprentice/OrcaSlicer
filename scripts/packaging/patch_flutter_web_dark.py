@@ -4,7 +4,8 @@
 The Connect pages ship as compiled Flutter CanvasKit output and force the light
 theme. This script selects the bundle's built-in dark theme when the host adds
 dark_mode=1, and it leaves camera frames, video, and model thumbnails unfiltered.
-Unknown builds are refused.
+It also installs the optional persistent video feed hooks. Those hooks stay idle
+unless the page URL has persistent_video=1. Unknown builds are refused.
 """
 
 from __future__ import annotations
@@ -12,11 +13,53 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import sys
 from pathlib import Path
 
 MARKER = ".orca-gateway-dark.json"
 THEME_SCRIPT_NAME = "gateway_dark_mode.js"
+PV_ON = "window.__orcaPersistentVideo===!0"
+PV_MARKER = "__orcaPvWanted"
+PERSISTENT_SCRIPT = """/* Persistent video feed switch. Reads persistent_video=0/1 from the page URL. No network requests. */
+(() => {
+  const page = location.pathname;
+  const legacy = ["0", "2"].includes(new URLSearchParams(location.search).get("path"));
+  const current = /^\\/web\\/flutter_web\\/(home|device_control)\\/?$/.test(page);
+  if (!legacy && !current) return;
+  window.__orcaPersistentVideo = new URLSearchParams(location.search).get("persistent_video") === "1";
+})();
+"""
+
+# Compiled identifiers for the Device camera page. Each hook is checked for one match.
+VIDEO_BUILDS = {
+    "1.10.7": {
+        "build": "20261207183104",
+        "timer_cb": "bCd",
+        "listener": "bDr",
+        "stop_page": "CS",
+        "page": "a4S",
+        "tab_super": "b6",
+        "user_stop": ("bDs", "bDt"),
+        "stop_ui": "QJ",
+        "play": "bDy",
+        "err_set": "bC7",
+        "retry_btn": "bCh",
+    },
+    "1.11.4": {
+        "build": "20261222150925",
+        "timer_cb": "bD_",
+        "listener": "bEd",
+        "stop_page": "CV",
+        "page": "a58",
+        "tab_super": "b9",
+        "user_stop": ("bEe", "bEf"),
+        "stop_ui": "QQ",
+        "play": "bEk",
+        "err_set": "bCU",
+        "retry_btn": "bD3",
+    },
+}
 
 
 def sha256_bytes(data: bytes) -> str:
@@ -190,22 +233,6 @@ def patch_main(main: str, spec: dict) -> str:
     return main
 
 
-def patch_index(html: str, theme: str, stamp: str) -> str:
-    if html.count("</head>") != 1:
-        raise RuntimeError("index.html head hook changed")
-    html = html.replace("</head>", "<!-- Orca gateway dark mode -->\n<script>\n" + theme + "\n</script>\n</head>", 1)
-    html = html.replace('"main.dart.js"', f'"main.dart.js?orcaDark={stamp}"')
-    html = html.replace('href="main.dart.js"', f'href="main.dart.js?orcaDark={stamp}"')
-    return html
-
-
-def patch_bootstrap(bootstrap: str, stamp: str) -> str:
-    hook = '"mainJsPath":"main.dart.js"'
-    if bootstrap.count(hook) != 1:
-        raise RuntimeError("flutter_bootstrap.js hook changed")
-    return bootstrap.replace(hook, f'"mainJsPath":"main.dart.js?orcaDark={stamp}"', 1)
-
-
 def identify(web_dir: Path) -> tuple[str, dict]:
     version = json.loads((web_dir / "version.json").read_text(encoding="utf-8"))
     spec = BUILDS.get(str(version.get("version")))
@@ -214,40 +241,136 @@ def identify(web_dir: Path) -> tuple[str, dict]:
     return str(version["version"]), spec
 
 
-def already_patched(web_dir: Path) -> bool:
-    marker = web_dir / MARKER
-    if not marker.is_file():
-        return False
-    main = (web_dir / "main.dart.js").read_text(encoding="utf-8", errors="replace")
-    html = (web_dir / "index.html").read_text(encoding="utf-8", errors="replace")
-    return "__orcaDarkActive" in main and "Orca gateway dark mode" in html
+def replace_in_prototype(text: str, scope: str, old: str, new: str, label: str) -> str:
+    start_token = f"A.{scope}.prototype={{"
+    if text.count(start_token) != 1:
+        raise RuntimeError(f"{label}: scope missing")
+    start = text.find(start_token)
+    end = len(text)
+    pos = text.find("\nA.", start + 1)
+    while pos != -1:
+        name_end = pos + 3
+        while name_end < len(text) and (text[name_end].isalnum() or text[name_end] in "_$"):
+            name_end += 1
+        if text.startswith(".prototype={", name_end):
+            end = pos
+            break
+        pos = text.find("\nA.", pos + 1)
+    part = text[start:end]
+    if part.count(old) != 1:
+        raise RuntimeError(f"{label}: hook changed")
+    return text[:start] + part.replace(old, new, 1) + text[end:]
+
+
+def patch_main_persistent_video(main: str, spec: dict) -> str:
+    if PV_MARKER in main:
+        return main
+    on = PV_ON
+    main = replace_in_prototype(main, spec["timer_cb"], "if(q.c){", "if(q.c||" + on + "){", "camera countdown")
+
+    listener_old = (
+        f"A.{spec['listener']}.prototype={{\n$2(a,b){{var s\nif(a===!0&&!b){{s=this.a\n"
+        f"s.w=!1\ns.{spec['stop_page']}(!1)}}}},"
+    )
+    listener_new = (
+        f"A.{spec['listener']}.prototype={{\n$2(a,b){{var s\nif(a===!0&&!b){{s=this.a\nif({on}"
+        f"&&s.w===!0)s.__orcaPvWanted=!0\ns.w=!1\ns.{spec['stop_page']}(!1)}}\nelse if(a!==!0&&b===!0){{s=this.a\nif({on}"
+        f"&&s.__orcaPvWanted===!0&&s.w!==!0&&s.y!==!0&&s.a.e===!0){{s.__orcaPvWanted=!1\nnew A.{spec['play']}(s).$0()}}}}}},"
+    )
+    main = replace_once(main, listener_old, listener_new, "printer online listener")
+
+    tab_old = f"aU(a){{var s=this\ns.{spec['tab_super']}(a)\nif(a.e&&!s.a.e&&s.w){{"
+    tab_new = (
+        f"aU(a){{var s=this\ns.{spec['tab_super']}(a)\nif(a.e&&!s.a.e&&s.w){{if({on})s.__orcaPvWanted=!0}}\n"
+        f"if(!a.e&&s.a.e&&{on}&&s.__orcaPvWanted===!0&&s.w!==!0&&s.y!==!0){{s.__orcaPvWanted=!1\nnew A.{spec['play']}(s).$0()}}\n"
+        f"if(a.e&&!s.a.e&&s.w){{"
+    )
+    main = replace_in_prototype(main, spec["page"], tab_old, tab_new, "device tab switch")
+
+    for callback in spec["user_stop"]:
+        old_cb = f"A.{callback}.prototype={{\n$0(){{this.a.{spec['stop_ui']}()}},"
+        new_cb = f"A.{callback}.prototype={{\n$0(){{this.a.__orcaPvWanted=!1\nthis.a.{spec['stop_ui']}()}},"
+        main = replace_once(main, old_cb, new_cb, "camera stop control")
+
+    err_old = f"A.{spec['err_set']}.prototype={{\n$0(){{this.a.p2=!0}},"
+    err_new = (
+        f"A.{spec['err_set']}.prototype={{\n$0(){{var p=this.a\np.p2=!0\nif({on}"
+        "&&p.__orcaPvRetryTimer==null){p.__orcaPvRetryTimer=setTimeout(function f(){p.__orcaPvRetryTimer=null\n"
+        f"if(p.c==null||p.p2!==!0||!({on}))return\nnew A.{spec['retry_btn']}(p).$0()\n"
+        "p.__orcaPvRetryTimer=setTimeout(f,10000)},10000)}},"
+    )
+    main = replace_once(main, err_old, err_new, "frame error retry")
+    return main
+
+
+def restamp(html: str, bootstrap: str, stamp: str) -> tuple[str, str]:
+    cache = f"main.dart.js?orcaPatch={stamp}"
+    html = re.sub(r'"main\.dart\.js(\?orca[A-Za-z]+=[0-9a-f]+)?"', f'"{cache}"', html)
+    html = re.sub(r'href="main\.dart\.js(\?orca[A-Za-z]+=[0-9a-f]+)?"', f'href="{cache}"', html)
+    bootstrap = re.sub(
+        r'"mainJsPath":"main\.dart\.js(\?orca[A-Za-z]+=[0-9a-f]+)?"',
+        f'"mainJsPath":"{cache}"',
+        bootstrap,
+    )
+    if cache not in bootstrap:
+        raise RuntimeError("bootstrap hook changed")
+    return html, bootstrap
 
 
 def patch_directory(web_dir: Path, theme_path: Path) -> str:
-    if already_patched(web_dir):
-        return "already patched"
     version, spec = identify(web_dir)
+    video_spec = VIDEO_BUILDS.get(version)
+    if video_spec is None or video_spec["build"] != spec["build"]:
+        raise RuntimeError(f"unsupported Connect web build {version}")
+
     files = {
         "main.dart.js": web_dir / "main.dart.js",
         "index.html": web_dir / "index.html",
         "flutter_bootstrap.js": web_dir / "flutter_bootstrap.js",
     }
-    hashes = {name: sha256_file(path) for name, path in files.items()}
-    if hashes["main.dart.js"] != spec["main"] or hashes["index.html"] != spec["index"] or hashes["flutter_bootstrap.js"] != spec["bootstrap"]:
-        raise RuntimeError("Connect web files do not match the known original hashes")
+    main = files["main.dart.js"].read_text(encoding="utf-8")
+    html = files["index.html"].read_text(encoding="utf-8")
+    bootstrap = files["flutter_bootstrap.js"].read_text(encoding="utf-8")
+    dark_done = (web_dir / MARKER).is_file() and "__orcaDarkActive" in main and "Orca gateway dark mode" in html
+    video_done = PV_MARKER in main and "Orca persistent video feed" in html
+    if dark_done and video_done:
+        return "already patched"
+
+    if not dark_done:
+        hashes = {name: sha256_file(path) for name, path in files.items()}
+        if hashes["main.dart.js"] != spec["main"] or hashes["index.html"] != spec["index"] or hashes["flutter_bootstrap.js"] != spec["bootstrap"]:
+            raise RuntimeError("Connect web files do not match the known original hashes")
 
     theme = theme_path.read_text(encoding="utf-8")
     if "invert(" in theme or "fetch(" in theme or "XMLHttpRequest" in theme:
         raise RuntimeError("theme script failed the local safety check")
-    main = patch_main(files["main.dart.js"].read_text(encoding="utf-8"), spec)
-    stamp = sha256_bytes((theme + main).encode("utf-8"))[:12]
-    html = patch_index(files["index.html"].read_text(encoding="utf-8"), theme, stamp)
-    bootstrap = patch_bootstrap(files["flutter_bootstrap.js"].read_text(encoding="utf-8"), stamp)
+    if "fetch(" in PERSISTENT_SCRIPT or "XMLHttpRequest" in PERSISTENT_SCRIPT:
+        raise RuntimeError("persistent video script failed the local safety check")
 
+    if not dark_done:
+        main = patch_main(main, spec)
+        if html.count("</head>") != 1:
+            raise RuntimeError("index.html head hook changed")
+        html = html.replace("</head>", "<!-- Orca gateway dark mode -->\n<script>\n" + theme + "\n</script>\n</head>", 1)
+    if not video_done:
+        main = patch_main_persistent_video(main, video_spec)
+        if html.count("</head>") != 1:
+            raise RuntimeError("index.html head hook changed")
+        html = html.replace(
+            "</head>",
+            "<!-- Orca persistent video feed -->\n<script>\n" + PERSISTENT_SCRIPT + "\n</script>\n</head>",
+            1,
+        )
+
+    stamp = sha256_bytes((theme + PERSISTENT_SCRIPT + main).encode("utf-8"))[:12]
+    html, bootstrap = restamp(html, bootstrap, stamp)
     files["main.dart.js"].write_text(main, encoding="utf-8")
     files["index.html"].write_text(html, encoding="utf-8")
     files["flutter_bootstrap.js"].write_text(bootstrap, encoding="utf-8")
-    (web_dir / MARKER).write_text(json.dumps({"version": version, "build": spec["build"], "stamp": stamp}), encoding="utf-8")
+    (web_dir / MARKER).write_text(
+        json.dumps({"version": version, "build": spec["build"], "stamp": stamp, "persistent_video": True}),
+        encoding="utf-8",
+    )
     return f"patched Connect {version}"
 
 
