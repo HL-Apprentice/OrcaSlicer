@@ -101,6 +101,7 @@
 #include "../Utils/MacDarkMode.hpp"
 #include "../Utils/GatewayProtocol.hpp"
 #include "../Utils/GatewayService.hpp"
+#include "../Utils/GatewayDarkMode.hpp"
 #include "../Utils/GatewayDevice.hpp"
 #include "../Utils/Http.hpp"
 #include "../Utils/InstanceID.hpp"
@@ -2623,6 +2624,12 @@ bool GUI_App::on_init_inner()
 
     // If load_language() fails, the application closes.
     load_language(wxString(), true);
+    {
+        std::string dark_mode_error;
+        const auto flutter_web = boost::filesystem::path(Slic3r::resources_dir()) / "web" / "flutter_web";
+        if (!Gateway::prepare_flutter_web_dark_mode(flutter_web, &dark_mode_error))
+            BOOST_LOG_TRIVIAL(warning) << "Home/Device dark mode was not prepared: " << dark_mode_error;
+    }
     if (!start_gateway_service())
         BOOST_LOG_TRIVIAL(warning) << "failed to start connection gateway during application startup";
     profiler.mark("gateway_service.start");
@@ -5831,8 +5838,12 @@ bool GUI_App::start_gateway_service(bool restart)
         Gateway::GatewayService::Dependencies dependencies;
         const boost::filesystem::path connection_cli_path =
             boost::filesystem::path{Slic3r::resources_dir()} / Gateway::ConnectionProcessManager::cli_executable_name();
-        dependencies.process_manager =
-            std::make_shared<Gateway::ConnectionProcessManager>(Gateway::ConnectionProcessManager::Config{connection_cli_path});
+        Gateway::ConnectionProcessManager::Config process_config{connection_cli_path};
+        // Opt-in: one Snapmaker Control per window, so each window keeps its own current printer.
+        if (app_config->get_bool("gateway_cli_per_window"))
+            process_config.lock_file = boost::filesystem::path{Slic3r::data_dir()} / "snapmaker_control" / "data" /
+                                       ("snapmaker_control." + std::to_string(get_current_pid()) + ".lock");
+        dependencies.process_manager = std::make_shared<Gateway::ConnectionProcessManager>(process_config);
         dependencies.http      = std::make_shared<Gateway::LibcurlHttpTransport>();
         dependencies.websocket = std::make_shared<Gateway::GatewayWebSocketTransport>();
         dependencies.dispatcher = [this](std::function<void()> task) {
@@ -6124,7 +6135,7 @@ wxString GUI_App::gateway_web_url(const wxString& page_key) const
 {
     const std::string url = m_gateway_service ? m_gateway_service->web_url(into_u8(page_key)) : std::string{};
     if (!url.empty())
-        return from_u8(url);
+        return from_u8(Gateway::append_dark_mode_query(url, dark_mode()));
 
     BOOST_LOG_TRIVIAL(warning)
         << "[FLUTTER_FLOW] [gateway] [url_fallback] page=" << into_u8(page_key) << " port=" << get_page_http_port();

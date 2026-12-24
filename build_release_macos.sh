@@ -160,6 +160,9 @@ function build_slicer() {
         --lock "${PROJECT_DIR}/.github/connect-bundle.lock.json" \
         --platform macos-universal \
         --resources-dir "${PROJECT_DIR}/resources"
+    python3 "${PROJECT_DIR}/scripts/packaging/patch_flutter_web_dark.py" \
+        --web-dir "${PROJECT_DIR}/resources/web/flutter_web" \
+        --theme "${PROJECT_DIR}/resources/web/gateway_dark_mode.js"
 
     # iterate over two architectures: x86_64 and arm64
     for _ARCH in x86_64 arm64; do
