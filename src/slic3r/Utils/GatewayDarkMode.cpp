@@ -325,7 +325,7 @@ std::string replace_in_prototype(std::string text, const char* scope, const std:
         size_t name_end = pos + 3;
         while (name_end < text.size() && (std::isalnum(static_cast<unsigned char>(text[name_end])) || text[name_end] == '_' || text[name_end] == '$'))
             ++name_end;
-        if (text.compare(name_end, 13, ".prototype={") == 0) {
+        if (text.compare(name_end, 12, ".prototype={") == 0) {
             end = pos;
             break;
         }

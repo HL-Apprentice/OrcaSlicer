@@ -244,6 +244,10 @@ void AppConfig::set_defaults()
         set("dark_color_mode", "0");
 #endif
 
+    // Device camera stays under the play button unless the user turns this on.
+    if (get("persistent_video_feed").empty())
+        set_bool("persistent_video_feed", false);
+
 //#ifdef SUPPORT_SYS_MENU
     if (get("sys_menu_enabled").empty())
         set("sys_menu_enabled", "1");
