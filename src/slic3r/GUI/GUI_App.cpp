@@ -6135,7 +6135,9 @@ wxString GUI_App::gateway_web_url(const wxString& page_key) const
 {
     const std::string url = m_gateway_service ? m_gateway_service->web_url(into_u8(page_key)) : std::string{};
     if (!url.empty())
-        return from_u8(Gateway::append_dark_mode_query(url, dark_mode()));
+        return from_u8(Gateway::append_persistent_video_query(
+            Gateway::append_dark_mode_query(url, dark_mode()),
+            app_config && app_config->get_bool("persistent_video_feed")));
 
     BOOST_LOG_TRIVIAL(warning)
         << "[FLUTTER_FLOW] [gateway] [url_fallback] page=" << into_u8(page_key) << " port=" << get_page_http_port();
