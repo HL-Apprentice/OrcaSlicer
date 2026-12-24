@@ -43,7 +43,9 @@ add_executable(gateway_tests
     GatewayService_test.cpp
     GatewayDevice_test.cpp
     GatewayAccount_test.cpp
+    GatewayDarkMode_test.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../../src/slic3r/Utils/ConnectionProcessManager.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../src/slic3r/Utils/GatewayDarkMode.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../../src/slic3r/Utils/GatewayProtocol.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../../src/slic3r/Utils/GatewayService.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../../src/slic3r/Utils/GatewayDevice.cpp
@@ -51,6 +53,7 @@ add_executable(gateway_tests
     ${CMAKE_CURRENT_SOURCE_DIR}/../../src/slic3r/Utils/Http.cpp
     )
 target_link_libraries(gateway_tests test_common libslic3r boost_libs libcurl OpenSSL::SSL OpenSSL::Crypto app_common)
+target_compile_definitions(gateway_tests PRIVATE GATEWAY_DARK_THEME_JS="${CMAKE_SOURCE_DIR}/resources/web/gateway_dark_mode.js")
 if (MSVC)
     target_compile_definitions(gateway_tests PRIVATE _WIN32_WINNT=0x0601 NOMINMAX)
 endif ()

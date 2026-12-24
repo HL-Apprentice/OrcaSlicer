@@ -631,6 +631,8 @@ set(SLIC3R_GUI_SOURCES
     Utils/GatewayDevice.hpp
     Utils/GatewayAccount.cpp
     Utils/GatewayAccount.hpp
+    Utils/GatewayDarkMode.cpp
+    Utils/GatewayDarkMode.hpp
     Utils/GatewayService.cpp
     Utils/GatewayService.hpp
     Utils/HexFile.cpp

@@ -354,6 +354,9 @@ function build_slicer() {
         --lock "${ORCA_ROOT}/.github/connect-bundle.lock.json" \
         --platform macos-universal \
         --resources-dir "${ORCA_ROOT}/resources"
+    python3 "${ORCA_ROOT}/scripts/packaging/patch_flutter_web_dark.py" \
+        --web-dir "${ORCA_ROOT}/resources/web/flutter_web" \
+        --theme "${ORCA_ROOT}/resources/web/gateway_dark_mode.js"
 
     # iterate over two architectures: x86_64 and arm64
     for _ARCH in x86_64 arm64; do

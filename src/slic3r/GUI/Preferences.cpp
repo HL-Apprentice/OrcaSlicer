@@ -1453,6 +1453,20 @@ wxWindow* PreferencesDialog::create_general_page()
     sizer_page->Add(item_darkmode, 0, wxEXPAND, FromDIP(3));
 #endif
 
+    // Persistent video feed for the Device camera. Off unless the user turns it on.
+    auto item_persistent_video = create_item_checkbox(
+        _L("Persistent video feed"), page,
+        _L("When enabled, the Device page camera starts again by itself after the printer reconnects, after you return to the Device tab, after the 5 minute countdown in cloud mode, and after repeated camera frame errors. When disabled, you start the camera again with the play button. Takes effect after the Home and Device pages reload."),
+        50, "persistent_video_feed", [](bool new_val, bool) {
+            if (wxGetApp().mainframe != nullptr)
+                wxGetApp().mainframe->CallAfter([] {
+                    if (wxGetApp().mainframe != nullptr)
+                        wxGetApp().mainframe->reload_gateway_pages();
+                });
+            return new_val;
+        });
+    sizer_page->Add(item_persistent_video, 0, wxTOP, FromDIP(3));
+
     sizer_page->Add(title_develop_mode, 0, wxTOP | wxEXPAND, FromDIP(20));
     sizer_page->Add(item_develop_mode, 0, wxTOP, FromDIP(3));
     sizer_page->Add(item_skip_ams_blacklist_check, 0, wxTOP, FromDIP(3));

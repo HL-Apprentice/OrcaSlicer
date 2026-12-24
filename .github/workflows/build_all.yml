@@ -90,6 +90,9 @@ jobs:
           --lock .github/connect-bundle.lock.json \
           --platform "$platform" \
           --resources-dir resources
+        python3 scripts/packaging/patch_flutter_web_dark.py \
+          --web-dir resources/web/flutter_web \
+          --theme resources/web/gateway_dark_mode.js
     - name: Get the version and date
       run: |
         ver_pure=$(grep 'set(Snapmaker_VERSION' version.inc | cut -d '"' -f2)
