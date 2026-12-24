@@ -5,7 +5,9 @@
 #include <boost/log/trivial.hpp>
 #include <openssl/sha.h>
 
+#include <cctype>
 #include <fstream>
+#include <regex>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -274,6 +276,111 @@ const char* kThemeScript = R"JS(
 })();
 )JS";
 
+
+struct VideoSpec
+{
+    const char* version;
+    const char* build;
+    const char* timer_cb;    // 300 s camera countdown callback
+    const char* listener;    // printer online/offline listener on the camera page
+    const char* stop_page;   // camera page stop method used by that listener
+    const char* page;        // camera page state class
+    const char* tab_super;   // didUpdateWidget super call
+    const char* user_stop[2];// camera page stop callbacks (pause, stop button)
+    const char* stop_ui;
+    const char* play;        // "Camera not on" play button callback
+    const char* err_set;     // sets the frame-load error state
+    const char* retry_btn;   // error overlay restart callback
+};
+
+const VideoSpec kVideoBuilds[] = {
+    {"1.10.7", "20261207183104", "bCd", "bDr", "CS", "a4S", "b6", {"bDs", "bDt"}, "QJ", "bDy", "bC7", "bCh"},
+    {"1.11.4", "20261222150925", "bD_", "bEd", "CV", "a58", "b9", {"bEe", "bEf"}, "QQ", "bEk", "bCU", "bD3"},
+};
+
+constexpr const char* kPvOn = "window.__orcaPersistentVideo===!0";
+constexpr const char* kPvMarker = "__orcaPvWanted";
+
+const VideoSpec* find_video_build(const std::string& version_json)
+{
+    const std::string version = json_string_field(version_json, "version");
+    const std::string build   = json_string_field(version_json, "build_number");
+    for (const VideoSpec& spec : kVideoBuilds) {
+        if (version == spec.version && build == spec.build)
+            return &spec;
+    }
+    return nullptr;
+}
+
+// Same as replace_in_scope, but the scope ends at the next top-level prototype. Compiled Dart
+// puts "\nA." at the start of lines inside a prototype, so the plain "\nA." end is too early.
+std::string replace_in_prototype(std::string text, const char* scope, const std::string& from, const std::string& to, const char* label)
+{
+    const std::string start_token = std::string("A.") + scope + ".prototype={";
+    if (count_of(text, start_token) != 1)
+        throw std::runtime_error(std::string(label) + " scope missing");
+    const auto start = text.find(start_token);
+    size_t end = text.size();
+    for (size_t pos = text.find("\nA.", start + 1); pos != std::string::npos; pos = text.find("\nA.", pos + 1)) {
+        size_t name_end = pos + 3;
+        while (name_end < text.size() && (std::isalnum(static_cast<unsigned char>(text[name_end])) || text[name_end] == '_' || text[name_end] == '$'))
+            ++name_end;
+        if (text.compare(name_end, 13, ".prototype={") == 0) {
+            end = pos;
+            break;
+        }
+    }
+    std::string part = text.substr(start, end - start);
+    if (count_of(part, from) != 1)
+        throw std::runtime_error(std::string(label) + " hook changed");
+    part.replace(part.find(from), from.size(), to);
+    return text.substr(0, start) + part + text.substr(end);
+}
+
+// Adds the persistent video feed behaviour to a known Connect bundle. Every hook is checked for
+// exactly one match. When the switch is off (window.__orcaPersistentVideo is not true) each hook
+// keeps the original behaviour.
+std::string patch_main_persistent_video(std::string main, const VideoSpec& spec)
+{
+    if (main.find(kPvMarker) != std::string::npos)
+        return main;
+    const std::string on = kPvOn;
+
+    // 1. After the 300 s countdown, cloud mode while not printing renews the feed instead of closing it.
+    main = replace_in_prototype(main, spec.timer_cb, "if(q.c){", "if(q.c||" + on + "){", "camera countdown");
+
+    // 2. Printer goes offline: remember that the feed was on. Printer is online again: start it again.
+    const std::string listener_old = std::string("A.") + spec.listener + ".prototype={\n$2(a,b){var s\nif(a===!0&&!b){s=this.a\ns.w=!1\ns." +
+                                     spec.stop_page + "(!1)}},";
+    const std::string listener_new = std::string("A.") + spec.listener + ".prototype={\n$2(a,b){var s\nif(a===!0&&!b){s=this.a\nif(" + on +
+                                     "&&s.w===!0)s.__orcaPvWanted=!0\ns.w=!1\ns." + spec.stop_page + "(!1)}\nelse if(a!==!0&&b===!0){s=this.a\nif(" + on +
+                                     "&&s.__orcaPvWanted===!0&&s.w!==!0&&s.y!==!0&&s.a.e===!0){s.__orcaPvWanted=!1\nnew A." + spec.play + "(s).$0()}}},";
+    main = replace_once(main, listener_old, listener_new, "printer online listener");
+
+    // 3. Leaving the Device tab stops the feed: remember it. Coming back: start it again.
+    const std::string tab_old = std::string("aU(a){var s=this\ns.") + spec.tab_super + "(a)\nif(a.e&&!s.a.e&&s.w){";
+    const std::string tab_new = std::string("aU(a){var s=this\ns.") + spec.tab_super + "(a)\nif(a.e&&!s.a.e&&s.w){if(" + on + ")s.__orcaPvWanted=!0}\n" +
+                                "if(!a.e&&s.a.e&&" + on + "&&s.__orcaPvWanted===!0&&s.w!==!0&&s.y!==!0){s.__orcaPvWanted=!1\nnew A." + spec.play + "(s).$0()}\n" +
+                                "if(a.e&&!s.a.e&&s.w){";
+    main = replace_in_prototype(main, spec.page, tab_old, tab_new, "device tab switch");
+
+    // 4. A stop from the camera controls is a user choice: do not restart after it.
+    for (const char* cb : spec.user_stop) {
+        const std::string old_cb = std::string("A.") + cb + ".prototype={\n$0(){this.a." + spec.stop_ui + "()},";
+        const std::string new_cb = std::string("A.") + cb + ".prototype={\n$0(){this.a.__orcaPvWanted=!1\nthis.a." + spec.stop_ui + "()},";
+        main = replace_once(main, old_cb, new_cb, "camera stop control");
+    }
+
+    // 5. Five failed frame loads show an error: retry the camera restart every 10 s while the error stays.
+    const std::string err_old = std::string("A.") + spec.err_set + ".prototype={\n$0(){this.a.p2=!0},";
+    const std::string err_new = std::string("A.") + spec.err_set + ".prototype={\n$0(){var p=this.a\np.p2=!0\nif(" + on +
+                                "&&p.__orcaPvRetryTimer==null){p.__orcaPvRetryTimer=setTimeout(function f(){p.__orcaPvRetryTimer=null\n" +
+                                "if(p.c==null||p.p2!==!0||!(" + on + "))return\nnew A." + spec.retry_btn + "(p).$0()\n" +
+                                "p.__orcaPvRetryTimer=setTimeout(f,10000)},10000)}},";
+    main = replace_once(main, err_old, err_new, "frame error retry");
+    return main;
+}
+
 } // namespace
 
 std::string append_dark_mode_query(std::string url, bool dark_mode)
@@ -323,7 +430,66 @@ std::string append_dark_mode_query(std::string url, bool dark_mode)
     return base + "?" + rebuilt + fragment;
 }
 
-bool prepare_flutter_web_dark_mode(const boost::filesystem::path& flutter_web_dir, std::string* error)
+
+const char* kPersistentScript = R"JS(
+/* Persistent video feed switch. Reads persistent_video=0/1 from the page URL. No network requests. */
+(() => {
+  const page = location.pathname;
+  const legacy = ["0", "2"].includes(new URLSearchParams(location.search).get("path"));
+  const current = /^\/web\/flutter_web\/(home|device_control)\/?$/.test(page);
+  if (!legacy && !current) return;
+  window.__orcaPersistentVideo = new URLSearchParams(location.search).get("persistent_video") === "1";
+})();
+)JS";
+
+std::string append_persistent_video_query(std::string url, bool persistent)
+{
+    if (url.empty())
+        return url;
+
+    std::string fragment;
+    const auto hash = url.find('#');
+    if (hash != std::string::npos) {
+        fragment = url.substr(hash);
+        url.resize(hash);
+    }
+
+    const std::string value = persistent ? "1" : "0";
+    const auto query = url.find('?');
+    if (query == std::string::npos)
+        return url + "?persistent_video=" + value + fragment;
+
+    std::string base = url.substr(0, query);
+    std::string params = url.substr(query + 1);
+    std::string rebuilt;
+    size_t start = 0;
+    bool replaced = false;
+    while (start <= params.size()) {
+        const auto amp = params.find('&', start);
+        const std::string item = params.substr(start, amp == std::string::npos ? std::string::npos : amp - start);
+        if (!item.empty()) {
+            if (!rebuilt.empty())
+                rebuilt += '&';
+            if (item == "persistent_video" || item.rfind("persistent_video=", 0) == 0) {
+                rebuilt += "persistent_video=" + value;
+                replaced = true;
+            } else {
+                rebuilt += item;
+            }
+        }
+        if (amp == std::string::npos)
+            break;
+        start = amp + 1;
+    }
+    if (!replaced) {
+        if (!rebuilt.empty())
+            rebuilt += '&';
+        rebuilt += "persistent_video=" + value;
+    }
+    return base + "?" + rebuilt + fragment;
+}
+
+bool prepare_flutter_web_patches(const boost::filesystem::path& flutter_web_dir, std::string* error)
 {
     try {
         const auto marker = flutter_web_dir / kMarker;
@@ -336,49 +502,69 @@ bool prepare_flutter_web_dark_mode(const boost::filesystem::path& flutter_web_di
             throw std::runtime_error("flutter_web bundle is incomplete");
         }
 
-        const std::string current_main = read_file(main_path);
-        const std::string current_index = read_file(index_path);
-        if (boost::filesystem::exists(marker) && current_main.find("__orcaDarkActive") != std::string::npos &&
-            current_index.find("Orca gateway dark mode") != std::string::npos)
+        std::string main = read_file(main_path);
+        std::string html = read_file(index_path);
+        std::string bootstrap = read_file(bootstrap_path);
+        const std::string version_json = read_file(version_path);
+
+        const bool dark_done = boost::filesystem::exists(marker) && main.find("__orcaDarkActive") != std::string::npos &&
+                               html.find("Orca gateway dark mode") != std::string::npos;
+        const bool video_done = main.find(kPvMarker) != std::string::npos && html.find("Orca persistent video feed") != std::string::npos;
+        if (dark_done && video_done)
             return true;
 
-        const BuildSpec* spec = find_build(read_file(version_path));
-        if (spec == nullptr)
+        const BuildSpec* spec = find_build(version_json);
+        const VideoSpec* video_spec = find_video_build(version_json);
+        if (spec == nullptr || video_spec == nullptr)
             throw std::runtime_error("unsupported Connect web build");
-        if (sha256_hex(current_main) != spec->main_sha || sha256_hex(current_index) != spec->index_sha ||
-            sha256_hex(read_file(bootstrap_path)) != spec->bootstrap_sha)
+        if (!dark_done && (sha256_hex(main) != spec->main_sha || sha256_hex(html) != spec->index_sha ||
+                           sha256_hex(bootstrap) != spec->bootstrap_sha))
             throw std::runtime_error("Connect web files do not match the known original hashes");
 
-        const std::string patched_main = patch_main(current_main, *spec);
-        const std::string stamp = sha256_hex(std::string(kThemeScript) + patched_main).substr(0, 12);
-        std::string html = current_index;
-        html = replace_once(html, "</head>",
-                            std::string("<!-- Orca gateway dark mode -->\n<script>\n") + kThemeScript + "\n</script>\n</head>",
-                            "index head");
-        const std::string cache = "main.dart.js?orcaDark=" + stamp;
-        for (const char* quoted : {"\"main.dart.js\"", "href=\"main.dart.js\""}) {
-            size_t pos = 0;
-            while ((pos = html.find(quoted, pos)) != std::string::npos) {
-                const std::string replacement = std::string(quoted).find("href=") == 0 ? "href=\"" + cache + "\"" : "\"" + cache + "\"";
-                html.replace(pos, std::char_traits<char>::length(quoted), replacement);
-                pos += replacement.size();
-            }
+        if (!dark_done) {
+            main = patch_main(main, *spec);
+            html = replace_once(html, "</head>",
+                                std::string("<!-- Orca gateway dark mode -->\n<script>\n") + kThemeScript + "\n</script>\n</head>",
+                                "index head");
         }
-        std::string bootstrap = replace_once(read_file(bootstrap_path), "\"mainJsPath\":\"main.dart.js\"",
-                                             "\"mainJsPath\":\"" + cache + "\"", "bootstrap");
+        if (!video_done) {
+            main = patch_main_persistent_video(main, *video_spec);
+            html = replace_once(html, "</head>",
+                                std::string("<!-- Orca persistent video feed -->\n<script>\n") + kPersistentScript + "\n</script>\n</head>",
+                                "index head video");
+        }
 
-        write_file(main_path, patched_main);
+        const std::string stamp = sha256_hex(std::string(kThemeScript) + kPersistentScript + main).substr(0, 12);
+        const std::string cache = "main.dart.js?orcaPatch=" + stamp;
+        // Replace plain or previously stamped references.
+        for (const auto& pattern : {std::regex("\"main\\.dart\\.js(\\?orca[A-Za-z]+=[0-9a-f]+)?\""),
+                                    std::regex("\"mainJsPath\":\"main\\.dart\\.js(\\?orca[A-Za-z]+=[0-9a-f]+)?\"")}) {
+            html = std::regex_replace(html, pattern, "\"" + cache + "\"");
+        }
+        bootstrap = std::regex_replace(bootstrap, std::regex("\"mainJsPath\":\"main\\.dart\\.js(\\?orca[A-Za-z]+=[0-9a-f]+)?\""),
+                                       "\"mainJsPath\":\"" + cache + "\"");
+        html = std::regex_replace(html, std::regex("href=\"main\\.dart\\.js(\\?orca[A-Za-z]+=[0-9a-f]+)?\""), "href=\"" + cache + "\"");
+        if (bootstrap.find(cache) == std::string::npos)
+            throw std::runtime_error("bootstrap hook changed");
+
+        write_file(main_path, main);
         write_file(index_path, html);
         write_file(bootstrap_path, bootstrap);
-        write_file(marker, std::string("{\"version\":\"") + spec->version + "\",\"build\":\"" + spec->build + "\",\"stamp\":\"" + stamp + "\"}");
-        BOOST_LOG_TRIVIAL(info) << "patched Connect " << spec->version << " Home/Device pages for dark mode";
+        write_file(marker, std::string("{\"version\":\"") + spec->version + "\",\"build\":\"" + spec->build + "\",\"stamp\":\"" + stamp +
+                               "\",\"persistent_video\":true}");
+        BOOST_LOG_TRIVIAL(info) << "patched Connect " << spec->version << " Home/Device pages for dark mode and persistent video feed";
         return true;
     } catch (const std::exception& ex) {
         if (error)
             *error = ex.what();
-        BOOST_LOG_TRIVIAL(warning) << "Home/Device dark mode was not applied: " << ex.what();
+        BOOST_LOG_TRIVIAL(warning) << "Home/Device page patches were not applied: " << ex.what();
         return false;
     }
+}
+
+bool prepare_flutter_web_dark_mode(const boost::filesystem::path& flutter_web_dir, std::string* error)
+{
+    return prepare_flutter_web_patches(flutter_web_dir, error);
 }
 
 }} // namespace Slic3r::Gateway
